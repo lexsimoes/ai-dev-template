@@ -22,6 +22,8 @@ concurrency:
 jobs:
   site:
     name: site
+    # A manual run from another branch would publish that branch and hand it the FTP secrets.
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -64,7 +66,13 @@ jobs:
         run: |
           version=$(grep -m1 -oE '^## \[[0-9]+\.[0-9]+\.[0-9]+\]' CHANGELOG.md | tr -d '#[] ')
           for url in https://getadt.online/ https://getadt.online/pt/; do
-            body=$(curl -fsSL --retry 3 --retry-delay 5 "$url")
-            echo "$body" | grep -q "releases/tag/v$version" || { echo "::error::$url does not show v$version yet"; exit 1; }
+            # A query string and no-cache skip a cached copy; a stale page gets a few more tries before failing.
+            ok=""
+            for attempt in 1 2 3 4 5; do
+              body=$(curl -fsSL --retry 3 --retry-delay 5 -H "Cache-Control: no-cache" "$url?deploy=$GITHUB_SHA") || body=""
+              if printf '%s' "$body" | grep -qF "releases/tag/v$version\""; then ok=1; break; fi
+              sleep 15
+            done
+            [ -n "$ok" ] || { echo "::error::$url does not show v$version"; exit 1; }
             echo "$url serves v$version"
           done
